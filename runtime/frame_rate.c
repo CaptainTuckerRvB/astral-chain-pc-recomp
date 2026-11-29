@@ -126,6 +126,11 @@ int frame_step_realtime(void) { return 0; }
 // The averaging fields and the carry are cleared, so the original takes over cleanly when the set is switched off.
 static double frame_paced_ms(double dt_ms);
 
+// The step is also kept in the first 16 bytes of the patch page (recomp/patches.py), for the sites that run often
+// enough for a helper call to cost (once per cloth node or per object): `adrp` + `ldr` reads it there with raw words,
+// with no call and no register sync point. +0 the step, +4 minus the step, +8 the whole ticks, +12 the tick flag as
+// a float (1.0 on a frame with a whole tick, else 0.0: a multiplier that holds a per-tick update on the other frames).
+// The same values as rt_fps_step and rt_fps_ticks give, written with them.
 static void fps_publish(float step) {
     uint32_t bits; memcpy(&bits, &step, 4);
     atomic_store_explicit(&g_fps_step_bits, bits, memory_order_relaxed);
@@ -133,6 +138,13 @@ static void fps_publish(float step) {
     uint32_t ticks = (uint32_t)g_fps_rem;
     g_fps_rem -= (double)ticks;
     atomic_store_explicit(&g_fps_ticks, ticks, memory_order_relaxed);
+    uint8_t *page = rt_patch_page();
+    if (page) {
+        *(float volatile *)(page + 0) = step;
+        *(float volatile *)(page + 4) = -step;
+        *(uint32_t volatile *)(page + 8) = ticks;
+        *(float volatile *)(page + 12) = ticks ? 1.0f : 0.0f;
+    }
 }
 
 // The cutscene step of one frame at 60 (30 fps units): the whole vsyncs of the time the cutscene owes, 0 to 4
@@ -513,7 +525,13 @@ void rt_fps_timer(Cpu *c) {
         step = cut60 ? cutscene_step(dt_ms, first) : held_step(dt_ms, first);
         g_fps_debt_ms = 0;
     } else {
-        double s = frame_paced_ms(dt_ms) * *(float volatile *)(t + 0xDC);
+        // The game's 30/1000 is the float 0x3CF5C28E, one unit in the last place below 0.03f: a 60 Hz period times it
+        // is 0.49999997, two of which are not one 30 fps frame, so a count of N frames by the step ran one 60 fps
+        // frame past 2N (a 10-frame countdown measured 21 frames, 350 ms, for 333 at 30 fps). Taken as 0.03 in double,
+        // a 60 Hz period gives exactly 0.5.
+        double per_ms = *(float volatile *)(t + 0xDC);
+        if (fabs(per_ms - 0.03) < 1e-8) per_ms = 0.03;
+        double s = frame_paced_ms(dt_ms) * per_ms;
         float *ov = *(float *volatile *)((uintptr_t)MOD_MAIN_BASE + 0xDC0F10ull);   // main+0x8A9570's float
         if (ov && *ov > 0.0f) s *= *ov;
         step = s > 2.0 ? 2.0f : s < 1.0 / 16.0 ? 1.0f / 16.0f : (float)s;
@@ -637,11 +655,6 @@ void rt_fps_sector_str(Cpu *c) {
 // 30 fps frames of real time.
 void rt_fps_neg_step_s1(Cpu *c) { FP_SETS(1, -rt_fps_step()); }
 
-// Cloth sway phase gain (main+0x556d10, `fmul s0, s9, s0`): s0 = s9 * s0 * step.
-void rt_fps_sway_s0(Cpu *c) { FP_SETS(0, VSF32(9) * VSF32(0) * rt_fps_step()); }
-// Cloth sway push (`mov v0.16b, v8.16b`, lane 0 only read): s0 = s8 * step.
-void rt_fps_push_s0(Cpu *c) { FP_SETS(0, VSF32(8) * rt_fps_step()); }
-
 // A rate added once a call with no time in it, after the `ldr` of the rate: s<n> = s<n> * step.
 void rt_fps_rate_s0(Cpu *c) { FP_SETS(0, VSF32(0) * rt_fps_step()); }
 void rt_fps_rate_s1(Cpu *c) { FP_SETS(1, VSF32(1) * rt_fps_step()); }
@@ -668,6 +681,14 @@ void rt_fps_talk_scale_s0(Cpu *c) {
     FP_SETS(0, s * VSF32(2) * (cut60_now ? (float)rt_fps_ticks() : rt_fps_step()));
 }
 
+// The scene parameter blend's countdown (main+0x3FC1CC, `ldr s0, [x21]` before the test that skips the blend's block
+// at 0 or below): the block adds one 30 fps frame of every parameter's change and counts one frame, so it runs on
+// frames with a whole tick only. A countdown below 1.0 is a request to change at once (0.5 under the patch, site
+// main+0x3FD2CC), which the block ends in the frame that made it, as at 30 fps.
+void rt_fps_blend_hold_s0(Cpu *c) {
+    if (!rt_fps_ticks() && VSF32(0) >= 1.0f) FP_SETS(0, 0.0f);
+}
+
 // `sub w8, w8, #1` (no flags), the r2 bank of tap/buffer counters: max(w8 - ticks, 0).
 void rt_fps_sub_w8(Cpu *c) {
     uint32_t w = (uint32_t)c->x[8], t = rt_fps_ticks(), r = w - t;
@@ -676,7 +697,8 @@ void rt_fps_sub_w8(Cpu *c) {
 
 // `add w9, w9, #1` (no flags), the pad auto-repeat count: w9 + ticks. A repeat takes the interval off the count, which
 // leaves it at or above the delay, and nothing fires at or below the delay. So a frame without a tick cannot fire twice,
-// unless the interval is 0.
+// unless the interval is 0. Also the interface text reveal's count (main+0x910d44), whose period is 1 or more: it is
+// set back to 0 when it reaches the period, so a frame without a tick cannot reveal twice either.
 void rt_fps_up_w9(Cpu *c) { c->x[9] = (uint32_t)((uint32_t)c->x[9] + rt_fps_ticks()); }
 
 // The hitstop manager's freeze phase: `sub w9,w9,#1` runs only at 2 or more and stays at 1 or above, and `add w8,w8,#1`
