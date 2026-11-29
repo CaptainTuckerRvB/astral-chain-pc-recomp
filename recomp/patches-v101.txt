@@ -344,9 +344,7 @@ site fps60 main 3275c8 1e3e1001 @fn:rt_fps_neg_step_s1   # player +0x46AD48
 site fps60 main 331138 1e3e1001 @fn:rt_fps_neg_step_s1   # player +0x1424
 site fps60 main 331150 1e3e1001 @fn:rt_fps_neg_step_s1   # player +0x1428
 site fps60 main 3a71f0 1e3e1001 @fn:rt_fps_neg_step_s1   # camera +0x648
-site fps60 main 3fc640 1e3e1001 @fn:rt_fps_neg_step_s1   # main+0x3fbb00 countdown
 site fps60 main 4e60bc 1e3e1001 @fn:rt_fps_neg_step_s1   # +0xC0
-site fps60 main 54c15c 1e3e1001 @fn:rt_fps_neg_step_s1   # +0xE0, per object
 site fps60 main 5d742c 1e3e1001 @fn:rt_fps_neg_step_s1   # +0x84 in state 2, then +0x24 = 0
 site fps60 main 605f94 1e3e1001 @fn:rt_fps_neg_step_s1   # +0x84 in state 2, then +0x24 = 0
 site fps60 main 8ee914 1e3e1001 @fn:rt_fps_neg_step_s1   # global countdown (GOT 0xdc1150)
@@ -359,6 +357,8 @@ site fps60 main 49ed98 1e3e1001 @fn:rt_fps_neg_step_s1
 site fps60 main 49eed8 1e3e1001 @fn:rt_fps_neg_step_s1
 site fps60 main 49ef4c 1e3e1001 @fn:rt_fps_neg_step_s1
 # same form, not reached in the measured scene, left as is: ffd0 1145bc 1a8904 1b7854 1c0470 5d5d28 5d5ebc 5eada0 6c0f18
+# left as is: 3fc640 (main+0x3FBB00) and 54c15c (main+0x54C130). Their countdown also gates an interpolation that adds
+# a fixed delta a call, so a countdown by the step alone doubles the calls and overshoots the target at 60 fps
 # effect objects (main+0x95ED70 .. 0x992174): bounce test countdowns and shatter radii count calls (read statically, not reached in play)
 site fps60 main 970fa4 1e3e1001 @fn:rt_fps_neg_step_s1   # bounce test countdown +0x880 (970f40)
 site fps60 main 97e218 1e3e1001 @fn:rt_fps_neg_step_s1   # bounce test countdown +0x910 (97e1b0)
