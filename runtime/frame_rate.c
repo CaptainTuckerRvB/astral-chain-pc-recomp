@@ -16,7 +16,8 @@
 // What remains:
 //   - the frame limit (AC_FPS): 60 fps by default, 30 fps when the patch is off. The pacer (nvn_api_obj.c) holds
 //     frames to that rate where the game presents faster than it.
-//   - EXPERIMENTAL, AC_FPS above 60 (61 .. 999, or uncapped: a 1 ms period): gameplay frames are paced at that rate
+//   - EXPERIMENTAL, work in progress: AC_FPS_UNLOCK (off by default; 90, 120, 144, 165, 240 or uncapped, a 1 ms period)
+//     with AC_FPS at 60: gameplay frames are paced at that rate
 //     instead of the 60 Hz vsync grid (frame_step_gameplay_ns), on the same patch: the step is the real frame time, so
 //     the game keeps its speed (AC_TRACE=perf: speed 1.000 at 120 and uncapped, about 192 fps at 3840x2160 on an
 //     RTX 5090). Cutscenes keep 60 and their held 30, whose steps are in whole vsyncs. The emulated vsync ticker stays
@@ -47,7 +48,7 @@
 
 #define STEP_MAX_S (1.0 / 15.0)    // longest step; a longer frame slows the game down
 #define STEP_RESET_S 0.25          // a gap this long (loading, a debugger) restarts the average
-#define FPS_UNCAPPED 1000          // AC_FPS=uncapped: the pacer's period is 1 ms, below any real frame
+#define FPS_UNCAPPED 1000          // AC_FPS_UNLOCK=uncapped: the pacer's period is 1 ms, below any real frame
 
 static double step_now;   // the step the game used this frame (whole vsyncs: interval / 60)
 static uint64_t last_ns;
@@ -1327,11 +1328,12 @@ static void frame_limit_live(void) {
     if (freeze && sscanf(freeze, "%u:%u", &fm, &fe) >= 1 && (fm != freeze_ms || fe != freeze_every_ms))
         rt_log("frame rate: test freeze of %u ms, the sound with it, in a cutscene frame every %u ms", fm, fe);
     freeze_ms = fm, freeze_every_ms = fe;
-    const char *fps_set = cfg_value("AC_FPS");
-    int hz = fps_set && !strcmp(fps_set, "uncapped") ? FPS_UNCAPPED : cfg_int("AC_FPS");
-    int on = hz >= 60;
-    // above 60 (experimental): gameplay runs and presents at up to that rate on the same patch; cutscenes stay at 60
-    int want = !on ? 30 : hz > FPS_UNCAPPED ? FPS_UNCAPPED : hz;
+    int on = cfg_int("AC_FPS") >= 60;
+    // above 60 (experimental, AC_FPS_UNLOCK, only with the 60 fps patch): gameplay runs and presents at up to that rate
+    // on the same patch; cutscenes stay at 60
+    const char *unlock = cfg_value("AC_FPS_UNLOCK");
+    int hz = !strcmp(unlock, "uncapped") ? FPS_UNCAPPED : !strcmp(unlock, "off") ? 60 : cfg_int("AC_FPS_UNLOCK");
+    int want = !on ? 30 : hz > FPS_UNCAPPED ? FPS_UNCAPPED : hz > 60 ? hz : 60;
     if (on == fps60_on && want == fps_hz) return;
     fps_hz = want;
     if (on != fps60_on) {
@@ -1346,7 +1348,7 @@ static void frame_limit_live(void) {
     else rt_log("frame rate: %d fps%s", fps_hz, on ? " (60 fps patch)" : " (30 fps)");
 }
 
-// Above 60 (AC_FPS 61 and up, or uncapped): the present period of a gameplay frame, for the pacer (nvn_api_obj.c
+// Above 60 (AC_FPS_UNLOCK): the present period of a gameplay frame, for the pacer (nvn_api_obj.c
 // present_period). 0 at 60 and 30, and in any cutscene: the pacer's own 60 Hz grid then, as before.
 uint64_t frame_step_gameplay_ns(void) {
     if (!fps60_on || fps_hz <= 60 || in_cutscene) return 0;
