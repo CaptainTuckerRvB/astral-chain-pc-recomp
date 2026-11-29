@@ -509,26 +509,43 @@ unsigned cfg_version(void) { return __atomic_load_n(&version, __ATOMIC_ACQUIRE);
 
 int cfg_from_env(const char *name) { return getenv(name) != NULL; }
 
+// Every change cfg_set makes (the menu, a hotkey, the window's fullscreen toggle) is logged with the value it replaced,
+// so a log read with a report shows the settings the player changed during the run as well as those it started with
+// (load_ini). Only real changes: a menu row that sets the value it already holds logs nothing. A slider dragged across
+// its range logs each step; at most 400 lines a run, then one that says the rest are not logged.
+static void log_change(const char *key, const char *was, const char *value) {
+    static int32_t lines;
+    int n = __atomic_add_fetch(&lines, 1, __ATOMIC_RELAXED);
+    if (n <= 400) rt_log("cfg: %s = %s (was %s)", key, value, was ? was : "its default");
+    else if (n == 401) rt_log("cfg: further changes are not logged (400 so far)");
+}
+
 void cfg_set(const char *name, const char *value) {
     if (strncmp(name, PREFIX, PREFIX_LEN) || !value) return;
     char key[64];
     snprintf(key, sizeof key, "%s", name + PREFIX_LEN);
     for (char *p = key; *p; p++) *p = (char)toupper((unsigned char)*p);
+    const char *was = NULL;
+    int changed = 0;
     plat_mutex_lock(&set_lock);
     int i = 0, n = n_entries;
     while (i < n && strcmp(entries[i].key, key)) i++;
     if (i < n) {
         if (!entries[i].value || strcmp(entries[i].value, value)) {
+            was = entries[i].value;   // stays allocated: readers may hold it
             __atomic_store_n(&entries[i].value, strdup(value), __ATOMIC_RELEASE);   // the old string stays for readers
             entries[i].dirty = 1;
+            changed = 1;
         }
         entries[i].removed = 0;   // a value set after cfg_reset replaces the line instead of deleting it
     } else if (n < CFG_MAX_KEYS) {
         entries[n] = (CfgEntry){strdup(key), strdup(value), 1, 0};
         __atomic_store_n(&n_entries, n + 1, __ATOMIC_RELEASE);
+        changed = 1;
     }
     __atomic_add_fetch(&version, 1, __ATOMIC_RELEASE);
     plat_mutex_unlock(&set_lock);
+    if (changed) log_change(key, was, value);
 }
 
 int cfg_reset(const char *const *keys, int n) {
@@ -855,18 +872,54 @@ int cfg_save(void) {
     return 0;
 }
 
+// The settings a run started with, in its log: every key of astralchain.ini with its value, then every setting the
+// environment gives. A report about the picture or the sound is read against them (which output_res, which upscaling
+// mode, which sharpness), and two logs of one machine show what changed between them. Lines of about 150 characters.
+typedef struct { char line[224]; size_t at; const char *head; } SettingsLog;
+
+static void settings_log_flush(SettingsLog *l) {
+    if (l->at) rt_log("cfg: %s: %s", l->head, l->line);
+    l->at = 0;
+}
+
+static void settings_log_put(SettingsLog *l, const char *prefix, const char *key, const char *value) {
+    char item[192];
+    int n = snprintf(item, sizeof item, "%s%s = %s", prefix, key, value);
+    if (n < 0) return;
+    if ((size_t)n >= sizeof item) n = (int)sizeof item - 1;
+    if (l->at && l->at + (size_t)n + 2 > 150) settings_log_flush(l);
+    l->at += (size_t)snprintf(l->line + l->at, sizeof l->line - l->at, "%s%s", l->at ? "; " : "", item);
+}
+
+static void log_environment(void) {
+    SettingsLog l = {.head = "environment"};
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+        char var[80];
+        snprintf(var, sizeof var, PREFIX "%s", known[i]);
+        const char *e = getenv(var);
+        if (e) settings_log_put(&l, PREFIX, known[i], e);
+    }
+    settings_log_flush(&l);
+}
+
 static void load_ini(void) {
     if (!find_ini()) return;
     if (!cfg_load(ini_path)) {
         rt_log("cfg: no settings file at %s", ini_path);
+        log_environment();
         return;
     }
     rt_log("cfg: read %s: %d keys", ini_path, n_entries);
+    SettingsLog l = {.head = "astralchain.ini"};
+    for (int i = 0; i < n_entries; i++)
+        if (entries[i].value) settings_log_put(&l, "", entries[i].key, entries[i].value);
+    settings_log_flush(&l);
     for (int i = 0; i < n_entries; i++) {
         char var[128];
         snprintf(var, sizeof var, PREFIX "%s", entries[i].key);
         if (getenv(var)) rt_log("cfg: %s is set in the environment and overrides astralchain.ini", var);
     }
+    log_environment();
 }
 
 // ---- Steam Deck: one move from a stored 1080p to the profile's 1280x720. Up to 1.7.1 the deck profile asked for
