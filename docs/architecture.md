@@ -477,7 +477,11 @@ Every guest thread is a host thread. Astral Chain assumes Horizon's scheduler: t
   alternating per frame), the bloom chain reads it at half size and down, a composite tonemaps, SMAA anti-aliases and
   the HUD is drawn over the result. The AA arms on the first light-target pass after a prepass and runs, in place on
   the light target, at the first pass a quarter as wide (the bloom's third level), so the bloom, the composite and the
-  HUD read the resolved picture; the game's SMAA edge and weight passes are skipped meanwhile. The scene's draws get a
+  HUD read the resolved picture; the game's SMAA edge and weight passes are skipped meanwhile
+  (and in every frame with `anti_aliasing = off` and no upscaler). Their fragment shaders are known by input id, which
+  no translator change or host answer alters; up to 1.25.0 they were known by SPIR-V hash, the constants had gone
+  stale and `off` showed the same picture as `smaa`. The log warns when no SMAA draw is met in 600 frames
+  that wanted it skipped. The scene's draws get a
   sub-pixel Halton viewport jitter. Motion vectors start from the camera: the camera block is the scene draws' vertex c3
   (256 bytes: view, projection, view-projection, inverse view), and one reprojection matrix (last frame's
   view-projection times the inverse of this frame's, in double precision on the CPU) takes every depth pixel to last

@@ -53,7 +53,9 @@
                                                            // translator changes are covered by its identity
 #define IN_VERSION 2                                       // in every input id and .in file: bump when the answers layout
                                                            // or the program hash changes (drops every stored input)
-                                                           // (2: alpha test function and reference)
+                                                           // (2: alpha test function and reference);
+                                                           // vk_dlaa.c knows SMAA's shaders by input id:
+                                                           // measure SMAA_EDGES / SMAA_WEIGHTS again then
 #define USE_MAGIC 0x4d554b54u                              // "TKUM", .use files
 #define USE_VERSION 1
 #define IN_MAGIC 0x49534b54u                               // "TKSI", .in files
