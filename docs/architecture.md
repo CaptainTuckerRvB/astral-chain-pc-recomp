@@ -288,6 +288,23 @@ Every guest thread is a host thread. Astral Chain assumes Horizon's scheduler: t
 - Driver data. The NVN driver keeps a per-stage constant bank (c0) that shaders read for things like point size, dispatch size and base instance. The back end fills it the way the driver does.
 - Shaders: the Ryujinx translator 1.3.2 with MacNativeGames' patches and ours (`tools/xlate/patches/`), built with .NET 10 NativeAOT as `ac_xlate.exe` and run as a separate process. Its SPIR-V goes to Vulkan directly. `tools/prepare_shaders.py` and `astralchain.exe --prepare-shaders` translate and compile the variants of MacNativeGames' shared list ahead of play (29,587 for 1.4.3); the rest are translated on first use and cached on disk.
 - Pipelines: `VK_EXT_graphics_pipeline_library` where the driver has it. Shader stages are compiled ahead into libraries; a draw that meets a new state links them at once (fast link), and an optimised pipeline replaces the linked one when a background thread finishes it. Pipeline keys seen in play are saved and built at boot. A draw whose pipeline is not ready is skipped when one of its pass's targets was rendered in the previous frame, and waits otherwise, so one-shot passes are never lost; a full-screen draw is skipped as well rather than waiting (`AC_PIPE_SKIP`); the stage libraries a waiting draw needs are built on idle workers in parallel (`AC_PIPE_WAIT`). Without the extension, a missing pipeline is built on a worker and the draw waits or is skipped by the same rule.
+- Shader preparation shown in the window (`shader_progress.c`, `boot.c` `boot_wait`, `ui/menu.cpp`). The
+  counts of the boot prewarm were only in the log, which players read in the console window Windows opens beside a
+  console program; that window took the focus from the controller in Steam's Big Picture mode when the game ended.
+  A game started outside a terminal now closes it at start (`console = hide`, the default; `show` keeps it; a start
+  from a terminal keeps the terminal's output), and the window shows the preparation instead. A prewarm longer than
+  1.5 s opens the game's window early with a panel, "Preparing shaders", a bar, and "Shaders: n of m" (recorded
+  shaders loaded, or translated again after a port update) and then "Pipelines: n of m" (recorded pipelines built,
+  slow after a driver update), 20 pictures a second, and a black picture at its end; a shorter one opens the window
+  at the game's first present as before (with warm caches the wait was 1.3 s and 3.0 s in two starts on an RTX A1000
+  laptop, so such a start may show the panel for a moment). In play, `shader_indicator = 1` (the default, a row of the
+  Screen tab) draws one line in the bottom left corner: "Preparing shaders: n of m" while the stage libraries are
+  prebuilt in the background, and "Compiling shaders: n" while draws wait for translations or pipelines, kept 1 s
+  after the last one. Checked with `AC_TEST_PREWARM_MS=15:400`, which makes each step sleep (8.2 s of prewarm):
+  both pictures as described, the game started after it, no validation error. Not checked: an HDR10 swapchain, the
+  SDL window of the Linux build, a real driver update. Left out: making `astralchain.exe` a GUI program, which would
+  also spare the console's first moments, because a terminal neither waits for one nor shows its output, which the
+  probes and scripted checks need.
 - Resolution. Patch sets make the game read its output, swapchain and scene sizes from the patch page
   (MacNativeGames' sites); `resolution.c` sets them from `output_res` and `render_scale` and grows the texture heap
   and the application pool to match. Astral Chain 1.0.1 has no output set: there the `res` set does the same at the
