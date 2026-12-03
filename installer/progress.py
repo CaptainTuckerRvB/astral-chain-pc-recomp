@@ -10,7 +10,7 @@ docs/SETUP-INPUTS.md of elripalda/RecompLauncher.
       Astral Chain/         the built game (guilogic.GAME_FOLDER). It is in no release, so an update never unpacks
                             over it, and build-cache/rebuild.txt keeps pointing at {install}, which stays.
 
-    inputs     the base game, the update and the keys (the launcher's shared switch.prod-keys, passed as a path)
+    inputs     the base game, the update and the keys (a prod.keys file the player picks for this game, as a path)
     prepare    python -m installer ... --lang auto --dest "{install}/Astral Chain" --progress-lines, without a window
                (python/python.exe on Windows; the AppImage on Linux, whose AppRun passes "-m ..." to its Python). The
                launcher runs it again after each update with the files the player chose: the update mode of the
